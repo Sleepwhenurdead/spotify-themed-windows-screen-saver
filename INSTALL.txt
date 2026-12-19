@@ -1,0 +1,32 @@
+Now Playing screensaver
+=======================
+
+INSTALL
+1. Right-click this zip > Properties > tick "Unblock" > OK (before extracting).
+2. Extract the zip, right-click NowPlaying.scr and choose "Install".
+3. If Windows says "Windows protected your PC", click More info > Run anyway.
+
+WHAT IT SHOWS
+- Song, artist and album art from the Spotify desktop app (not the web player).
+  The album cover (from iTunes) and an artist photo (from Deezer) take turns
+  every 10 seconds. Both are looked up online, so the PC needs internet.
+- A live equalizer: bass on the left, treble on the right, with falling peak markers.
+- A green emblem that pulses with the music (big when idle, small while playing).
+- The time and date when nothing is playing.
+
+PROGRESS BAR AND "UP NEXT" (optional, one-time setup)
+These need a free connection to your Spotify account:
+1. Right-click NowPlaying.scr > Configure (or press "Settings" in the
+   Screen Saver Settings window).
+2. Follow the steps in the window: make a free app on Spotify's developer
+   dashboard, paste its Client ID, click Connect, and click Agree in the browser.
+Once connected, song info, cover and artist photo come straight from Spotify.
+"Disconnect" in the same window removes the saved sign-in.
+
+YOUR OWN LOGO (optional)
+Save a PNG image named  logo.png  in the same folder as NowPlaying.scr.
+A square image with a transparent background looks best.
+It replaces the built-in emblem. Delete it to go back.
+
+IF SOMETHING DOESN'T WORK
+Open File Explorer, type %TEMP% in the address bar, and open NowPlaying.log.
