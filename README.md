@@ -15,6 +15,11 @@ It shows what the Spotify desktop app is playing, with a live equalizer.
 - Works in portrait and landscape, on any resolution and across multiple monitors.
 - **Optional custom logo**: put a `logo.png` next to the `.scr` file to replace the built-in emblem.
 
+## Also in this repository
+
+- **[Hush](hush/)**: a calm, full-screen Spotify controller for the jukebox, with player, playlists and search.
+- **[Aurora Drift](aurora-drift/)**: the first, simpler particle screensaver.
+
 ## Install
 
 1. Download `NowPlaying.zip` from [Releases](../../releases), right-click it, choose **Properties**, tick **Unblock** and click OK.
@@ -47,7 +52,7 @@ You need [MinGW-w64](https://www.mingw-w64.org/). No other dependencies.
 |---|---|
 | `nowplaying.c` | Windows side: window, audio capture and FFT, Spotify window detection, album art, text |
 | `np_core.h` | Drawing code with no Windows dependencies: particles, equalizer, emblem, progress bar |
-| `spotify.h` | Spotify Web API: JSON parser, PKCE sign-in, playback polling, settings window |
+| `spotify.h` | Spotify Web API: JSON parser, PKCE sign-in, playback polling, settings window (shared with Hush) |
 
 ## Troubleshooting
 

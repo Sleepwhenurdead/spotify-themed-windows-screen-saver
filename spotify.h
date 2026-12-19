@@ -15,7 +15,28 @@
 
 #define SP_REDIRECT "http://127.0.0.1:8888/callback"
 #define SP_PORT 8888
+/* Each app can override these before including this file. */
+#ifndef SP_REGKEY
 #define SP_REGKEY L"Software\\NowPlayingScreensaver"
+#endif
+#ifndef SP_SCOPES
+#define SP_SCOPES "user-read-playback-state user-read-currently-playing"
+#endif
+#ifndef SP_APP_NAME
+#define SP_APP_NAME "Now Playing"
+#endif
+#ifndef SP_CFG_HEADLINE
+#define SP_CFG_HEADLINE L"Show song progress and what's playing next"
+#endif
+#ifndef SP_CFG_CONNECTED
+#define SP_CFG_CONNECTED "The screensaver now shows progress and what's next."
+#endif
+#ifndef SP_CFG_OFFLINE
+#define SP_CFG_OFFLINE L"Status: not connected. Without this, the screensaver still shows the song from Spotify's window title."
+#endif
+#ifndef SP_CFG_DISCONNECTED
+#define SP_CFG_DISCONNECTED L"Disconnected. The screensaver will only use Spotify's window title again."
+#endif
 
 /* ================= tiny JSON parser ================= */
 typedef struct JNode JNode;
@@ -273,29 +294,31 @@ static BOOL sp_refresh_locked(void) {
     return ok;
 }
 
-/* GET an api.spotify.com path; returns HTTP status, *out gets parsed JSON (may be NULL). */
-static int sp_get(const char *path, JNode **out) {
-    *out = NULL;
+/* Call an api.spotify.com path with any method; body is JSON or NULL.
+ * Returns the HTTP status; *out gets the parsed JSON answer (may be NULL). */
+static int sp_call(const WCHAR *method, const char *path, const char *body, JNode **out) {
+    if (out) *out = NULL;
     for (int attempt = 0; attempt < 2; attempt++) {
         char hdr[2200];
         tok_lock();
         if (!g_access[0] || (int)(g_accessUntil - GetTickCount()) < 0) sp_refresh_locked();
-        wsprintfA(hdr, "Authorization: Bearer %s", g_access);
+        wsprintfA(hdr, "Authorization: Bearer %s%s", g_access, body ? "\r\nContent-Type: application/json" : "");
         tok_unlock();
-        char url[1024] = "https://api.spotify.com"; lstrcatA(url, path);
-        char *body = NULL;
-        int st = http_request(L"GET", url, hdr, NULL, &body, NULL);
+        char url[2048] = "https://api.spotify.com"; lstrcatA(url, path);
+        char *ans = NULL;
+        int st = http_request(method, url, hdr, body ? body : (lstrcmpW(method, L"GET") ? "" : NULL), &ans, NULL);
         if (st == 401 && attempt == 0) {            /* token expired early: refresh, try again */
-            free(body);
+            free(ans);
             tok_lock(); g_access[0] = 0; tok_unlock();
             continue;
         }
-        if (st == 200 && body) *out = j_parse(body);
-        free(body);
+        if (out && ans && ans[0]) *out = j_parse(ans);
+        free(ans);
         return st;
     }
     return 401;
 }
+static int sp_get(const char *path, JNode **out) { return sp_call(L"GET", path, NULL, out); }
 
 /* ================= live playback state ================= */
 typedef struct {
@@ -414,6 +437,7 @@ static BOOL sp_artist_image(const char *artistId, char *url, int cap) {
 
 /* ================= Settings window: connect to Spotify ================= */
 static HWND g_cfgWnd, g_cfgId, g_cfgStatus, g_cfgConnect, g_cfgUri;
+static BOOL g_cfgDone;
 static HFONT g_cfgFont, g_cfgBold;
 #define ID_CONNECT 101
 #define ID_DASH 102
@@ -457,7 +481,7 @@ static DWORD WINAPI sp_connect_thread(LPVOID arg) {
     char link[2048] = "https://accounts.spotify.com/authorize?response_type=code&client_id=";
     form_enc(link, sizeof(link), g_clientId);
     lstrcatA(link, "&redirect_uri="); form_enc(link, sizeof(link), SP_REDIRECT);
-    lstrcatA(link, "&scope="); form_enc(link, sizeof(link), "user-read-playback-state user-read-currently-playing");
+    lstrcatA(link, "&scope="); form_enc(link, sizeof(link), SP_SCOPES);
     lstrcatA(link, "&code_challenge_method=S256&code_challenge="); lstrcatA(link, challenge);
     lstrcatA(link, "&state="); lstrcatA(link, st);
     ShellExecuteA(NULL, "open", link, NULL, NULL, SW_SHOWNORMAL);
@@ -479,7 +503,7 @@ static DWORD WINAPI sp_connect_thread(LPVOID arg) {
         }
         req[n] = 0;
         const char *page = "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding-top:80px'>"
-                           "<h2>Now Playing is connected</h2><p>You can close this tab.</p></body></html>";
+                           "<h2>" SP_APP_NAME " is connected</h2><p>You can close this tab.</p></body></html>";
         BOOL ours = !strncmp(req, "GET /callback?", 14);
         if (ours) {
             char *q = req + 14, *end = strchr(q, ' '); if (end) *end = 0;
@@ -491,7 +515,7 @@ static DWORD WINAPI sp_connect_thread(LPVOID arg) {
             }
             if (code[0] && strcmp(gotState, st)) { code[0] = 0; lstrcpyA(err, "state_mismatch"); }
             if (err[0]) page = "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding-top:80px'>"
-                               "<h2>Not connected</h2><p>Go back to the Now Playing settings window.</p></body></html>";
+                               "<h2>Not connected</h2><p>Go back to the " SP_APP_NAME " settings window.</p></body></html>";
         } else page = "<html><body>Not found</body></html>";
         char resp[1024];
         wsprintfA(resp, "HTTP/1.1 %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
@@ -527,7 +551,7 @@ static DWORD WINAPI sp_connect_thread(LPVOID arg) {
         if (sp_get("/v1/me", &me) == 200 && me && jstr(jget(me, "display_name"))[0])
             lstrcpynA(name, jstr(jget(me, "display_name")), sizeof(name));
         j_free(me);
-        wsprintfA(msg, "Connected as %s. The screensaver now shows progress and what's next.", name);
+        wsprintfA(msg, "Connected as %s. " SP_CFG_CONNECTED, name);
         cfg_status(msg);
     } else {
         wsprintfA(msg, "Sign-in failed (HTTP %d): %s", s, j ? jstr(jget(j, "error_description")) : "no answer");
@@ -563,7 +587,7 @@ static LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         case ID_DISCONNECT:
             RegDeleteKeyW(HKEY_CURRENT_USER, SP_REGKEY);
             g_refresh[0] = g_access[0] = 0;
-            SetWindowTextW(g_cfgStatus, L"Disconnected. The screensaver will only use Spotify's window title again.");
+            SetWindowTextW(g_cfgStatus, SP_CFG_DISCONNECTED);
             return 0;
         case ID_CLOSE: DestroyWindow(h); return 0;
         }
@@ -579,7 +603,7 @@ static LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         SetBkMode((HDC)wp, TRANSPARENT);
         if ((HWND)lp == g_cfgStatus) SetTextColor((HDC)wp, RGB(0, 120, 50));
         return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY: g_cfgDone = TRUE; return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
 }
@@ -590,7 +614,7 @@ static void settings_window(HINSTANCE hi, HWND parent) {
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     wc.lpszClassName = L"NowPlayingSettings";
-    RegisterClassW(&wc);
+    RegisterClassW(&wc);   /* fails harmlessly if already registered */
     HDC sdc = GetDC(NULL); int dpi = GetDeviceCaps(sdc, LOGPIXELSY); ReleaseDC(NULL, sdc);
 #define S(v) MulDiv(v, dpi, 96)
     g_cfgFont = CreateFontW(-S(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
@@ -599,13 +623,13 @@ static void settings_window(HINSTANCE hi, HWND parent) {
     RECT wr = { 0, 0, W, H };
     AdjustWindowRect(&wr, WS_CAPTION | WS_SYSMENU, FALSE);
     int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
-    g_cfgWnd = CreateWindowExW(0, wc.lpszClassName, L"Now Playing settings", WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+    g_cfgWnd = CreateWindowExW(0, wc.lpszClassName, L"" SP_APP_NAME " settings", WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
                                (GetSystemMetrics(SM_CXSCREEN) - ww) / 2, (GetSystemMetrics(SM_CYSCREEN) - wh) / 2,
                                ww, wh, parent, NULL, hi, NULL);
     int x = S(20), w = W - S(40), y = S(16);
 #define CTL(cls, text, style, yy, hh, id) do { HWND c_ = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | (style), x, yy, w, hh, g_cfgWnd, (HMENU)(INT_PTR)(id), hi, NULL); SendMessageW(c_, WM_SETFONT, (WPARAM)g_cfgFont, TRUE); last_ = c_; } while (0)
     HWND last_;
-    CTL(L"STATIC", L"Show song progress and what's playing next", 0, y, S(28), 0);
+    CTL(L"STATIC", SP_CFG_HEADLINE, 0, y, S(28), 0);
     SendMessageW(last_, WM_SETFONT, (WPARAM)g_cfgBold, TRUE);
     y += S(34);
     CTL(L"STATIC", L"This needs a one-time connection to your Spotify account. It's free and takes about 2 minutes:", 0, y, S(40), 0);
@@ -624,15 +648,17 @@ static void settings_window(HINSTANCE hi, HWND parent) {
     HWND b3 = CreateWindowExW(0, L"BUTTON", L"Disconnect", WS_CHILD | WS_VISIBLE | WS_TABSTOP, x + 2 * (bw3 + S(10)), y, bw3, S(32), g_cfgWnd, (HMENU)ID_DISCONNECT, hi, NULL);
     SendMessageW(b1, WM_SETFONT, (WPARAM)g_cfgFont, TRUE); SendMessageW(g_cfgConnect, WM_SETFONT, (WPARAM)g_cfgFont, TRUE); SendMessageW(b3, WM_SETFONT, (WPARAM)g_cfgFont, TRUE);
     y += S(44);
-    CTL(L"STATIC", g_refresh[0] ? L"Status: connected." : L"Status: not connected. Without this, the screensaver still shows the song from Spotify's window title.",
+    CTL(L"STATIC", g_refresh[0] ? L"Status: connected." : SP_CFG_OFFLINE,
         0, y, S(44), 0);
     g_cfgStatus = last_; y += S(50);
     HWND bc = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | WS_TABSTOP, x + w - S(120), y, S(120), S(30), g_cfgWnd, (HMENU)ID_CLOSE, hi, NULL);
     SendMessageW(bc, WM_SETFONT, (WPARAM)g_cfgFont, TRUE);
 #undef CTL
 #undef S
+    /* runs until the window closes, so an app can open it and carry on afterwards */
     MSG msg;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+    g_cfgDone = FALSE;
+    while (!g_cfgDone && GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (!IsDialogMessageW(g_cfgWnd, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     }
 }
