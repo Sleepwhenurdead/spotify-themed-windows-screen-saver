@@ -19,10 +19,10 @@ Some sellers swap width and depth, so measure your own speaker at its widest poi
 - After changing sizes, render `part = "check"`.
   An empty result means the speaker space sits fully inside the shell.
 
-## 2. Print (all three parts print without supports, except under the grille)
+## 2. Print 
 | Part  | Orientation (as exported)       | Notes |
 |-------|---------------------------------|-------|
-| shell | standing on its flat back face   | Use tree supports "from build plate only" under the hex grille only; they reach it through the open back. About 152 x 213 x 104 mm. |
+| shell | standing on its flat back face   | Use tree supports "from build plate only" under the hex grille only; they reach it through the open back. About 150 x 189 x 104 mm. |
 | panel | flat, outside face up            | No supports. |
 | stand | upside down on its flat top pad  | No supports: the arches open upward. |
 
