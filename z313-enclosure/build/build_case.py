@@ -11,6 +11,7 @@ import sys, json, numpy as np, trimesh, manifold3d as mf
 from manifold3d import Manifold, CrossSection, Mesh, OpType
 
 src, fitf, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+voxf = sys.argv[4] if len(sys.argv) > 4 else None    # solid voxel model + distance field, for hollowing
 F = np.load(fitf)
 s, theta, xc, yo, zo, gap = [float(v) for v in F['place']]
 grille_model = F['grille']          # outline (model mm): rows of x, y(on grille surface), z
@@ -24,6 +25,8 @@ split_back = 30.0             # cap holds the last 30 mm of the cavity
 plate_t, hex_cell, hex_rib = 3.0, 4.4, 1.2
 mag_d, mag_h = 6.2, 3.2       # 6 x 3 mm disc magnets
 insert_d, insert_len, screw_d, head_d = 4.0, 6.5, 3.4, 6.4
+skin = 6.35                   # outer wall thickness when hollowed (1/4")
+sleeve = 3.0                  # wall kept around the speaker so it stays located
 
 def to_man(t):
     return Manifold(Mesh(vert_properties=np.asarray(t.vertices, np.float32), tri_verts=np.asarray(t.faces, np.uint32)))
@@ -128,36 +131,40 @@ def pick_spots(mask, gx, gy, need_r, n, min_sep, prefer=None):
     return chosen
 
 # section of the wall at the split plane: rotate so cavity-frame y becomes z
-Ry = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0]], np.float64)   # (x,y,z)->(x, z, -y)? keep x, new z = y
 Ry = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0]], np.float64)   # x'=x, y'=-z, z'=y
-wall_sec = (shell - cavity).transform(Ry).slice(y_split)
-wm, gx, gy = cs_mask(wall_sec)
-d_mag = nd.distance_transform_edt(wm) * (gx[1] - gx[0])
-X2, Y2 = np.meshgrid(gx, gy, indexing='ij'); Wc = -Y2               # cavity-frame w
-mag = []
-need = mag_d / 2 + 1.8
-ok_m = d_mag >= need
-du = gx[1] - gx[0]
-for lo, hi in ((8.0, H * 0.5), (H * 0.6, 1e9)):          # one pair low on the sides, one pair high
-    best = None
-    for i in range(len(gx)):
-        u = gx[i]
-        if u < 15: continue
-        im = int(round((-u - gx[0]) / du))
-        if not (0 <= im < len(gx)): continue
-        for j in range(len(gy)):
-            w = -gy[j]
-            if not (lo < w < hi) or not (ok_m[i, j] and ok_m[im, j]): continue
-            score = min(d_mag[i, j], d_mag[im, j]) + 0.05 * u
-            if best is None or score > best[0]: best = (score, u, gy[j])
-    if best:
-        mag += [np.array([best[1], best[2]]), np.array([-best[1], best[2]])]
-print('magnet spots (u, w):', [(round(float(m[0]),1), round(float(-m[1]),1)) for m in mag])
-for m in mag:
-    u, w = m[0], -m[1]
-    cyl = Manifold.cylinder(2 * mag_h, mag_d / 2, mag_d / 2, 32).transform(
-        np.array([[1, 0, 0, u], [0, 0, 1, y_split - mag_h], [0, 1, 0, w]], np.float64))
-    front = front - cyl; cap = cap - cyl
+def place_magnets(front, cap, wall_solid):
+    wall_sec = wall_solid.transform(Ry).slice(y_split - 0.5)
+    wm, gx, gy = cs_mask(wall_sec)
+    d_mag = nd.distance_transform_edt(wm) * (gx[1] - gx[0])
+    need = mag_d / 2 + 1.0
+    ok_m = d_mag >= need
+    du = gx[1] - gx[0]
+    mag = []
+    bands = ((8.0, H * 0.45), (H * 0.55, 1e9)) if not voxf else ((-1e9, H * 0.35), (H * 0.35, H * 0.7), (H * 0.7, 1e9))
+    for lo, hi in bands:
+        best = None
+        for i in range(len(gx)):
+            u = gx[i]
+            if u < 12: continue
+            im = int(round((-u - gx[0]) / du))
+            if not (0 <= im < len(gx)): continue
+            for j in range(len(gy)):
+                w = -gy[j]
+                if not (lo < w < hi) or not (ok_m[i, j] and ok_m[im, j]): continue
+                score = min(d_mag[i, j], d_mag[im, j]) + 0.02 * u
+                if best is None or score > best[0]: best = (score, u, gy[j])
+        if best:
+            mag += [np.array([best[1], best[2]]), np.array([-best[1], best[2]])]
+    print('magnet spots (u, w):', [(round(float(m[0]), 1), round(float(-m[1]), 1)) for m in mag])
+    for m in mag:
+        u, w = m[0], -m[1]
+        cyl = Manifold.cylinder(2 * mag_h, mag_d / 2, mag_d / 2, 32).transform(
+            np.array([[1, 0, 0, u], [0, 0, 1, y_split - mag_h], [0, 1, 0, w]], np.float64))
+        front = front - cyl; cap = cap - cyl
+    return front, cap, mag
+
+if not voxf:
+    front, cap, mag = place_magnets(front, cap, shell - cavity)
 
 # cable slot through the bottom of the cap at the joint
 slot = Manifold.cube([8, 60, 9]).translate([-4, DEPTH - 5, -0.01])
@@ -188,6 +195,54 @@ for q in spots:
     front_g = front_g - Manifold.cylinder(insert_len, insert_d / 2, insert_d / 2, 24).translate([q[0], q[1], z_leg - 0.01])
     legs = legs - Manifold.cylinder(z_leg + 2, screw_d / 2, screw_d / 2, 24).translate([q[0], q[1], -1])
     legs = legs - Manifold.cylinder(z_leg - 3.0 + 1, head_d / 2, head_d / 2, 24).translate([q[0], q[1], -1])
+
+# ---------------- hollow out: 1/4" skin + thin sleeve around the speaker ----------------
+vol_before = front_g.volume() + cap_g.volume()
+if voxf:
+    from skimage.measure import marching_cubes
+    V = np.load(voxf); edt = V['edt']; vo = V['origin']; vp = float(V['pitch'])
+    verts, faces, _, _ = marching_cubes(np.pad(edt, 1), level=skin / s)
+    verts = ((verts - 1) * vp + vo) * s
+    tin = trimesh.Trimesh(verts, faces, process=True); trimesh.repair.fix_inversion(tin)
+    void = to_man(tin)
+    void = void.trim_by_plane([0, 0, 1], z_leg + skin)                      # keep a 1/4" bottom
+    keep = [xf(prism_xz(poly_cs(prof).offset(sleeve, mf.JoinType.Round), -sleeve, DEPTH + sleeve), T_c2g),
+            xf(prism_xz(g_cs.offset(sleeve, mf.JoinType.Round), g_n - 60.0, 1.0), T_c2g),
+            xf(Manifold.cube([8 + 2 * sleeve, 60, 9 + 2 * sleeve]).translate([-4 - sleeve, DEPTH - 5, -sleeve]), T_c2g)]
+    for q in spots:                                                         # and round the leg inserts
+        keep.append(Manifold.cylinder(insert_len + 6, insert_d / 2 + 3.5, insert_d / 2 + 3.5, 32).translate([q[0], q[1], z_leg - 1]))
+    void = void - Manifold.batch_boolean(keep, OpType.Add)
+    front_g = front_g - void; cap_g = cap_g - void
+    front = xf(front_g, T_g2c); cap = xf(cap_g, T_g2c)
+    front, cap, mag = place_magnets(front, cap, front)                     # magnets in the hollowed joint ring
+    # two more magnets high up, on small pads fused to the inside of the 1/4" skin
+    solid_c = shell - cavity
+    sec0 = solid_c.transform(Ry).slice(y_split - 0.5)
+    wm0, gx0, gy0 = cs_mask(sec0)
+    d0 = nd.distance_transform_edt(wm0) * (gx0[1] - gx0[0])
+    X0, Y0 = np.meshgrid(gx0, gy0, indexing='ij'); W0 = -Y0
+    band = (np.abs(d0 - (mag_d / 2 + 1.6)) < 0.5) & (X0 > 12) & (W0 > H * 0.75)
+    if band.any():
+        cand = np.argwhere(band); best = None
+        for i, j in cand:
+            im = int(round((-gx0[i] - gx0[0]) / (gx0[1] - gx0[0])))
+            if 0 <= im < len(gx0) and abs(d0[im, j] - (mag_d / 2 + 1.6)) < 0.8:
+                sc = W0[i, j] + 0.3 * gx0[i]
+                if best is None or sc > best[0]: best = (sc, gx0[i], gy0[j])
+        if best:
+            for u in (best[1], -best[1]):
+                w = -best[2]
+                pad = Manifold.cylinder(20, mag_d / 2 + 2.5, mag_d / 2 + 2.5, 32).transform(
+                    np.array([[1, 0, 0, u], [0, 0, 1, y_split - 10], [0, 1, 0, w]], np.float64)) ^ solid_c
+                front = front + (pad - back_half); cap = cap + (pad ^ back_half)
+                cyl = Manifold.cylinder(2 * mag_h, mag_d / 2, mag_d / 2, 32).transform(
+                    np.array([[1, 0, 0, u], [0, 0, 1, y_split - mag_h], [0, 1, 0, w]], np.float64))
+                front = front - cyl; cap = cap - cyl
+                mag.append(np.array([u, best[2]]))
+            print('pad magnets (u, w):', [(round(float(best[1]), 1), round(float(-best[2]), 1))])
+    front_g = xf(front, T_c2g); cap_g = xf(cap, T_c2g)
+    vol_after = front_g.volume() + cap_g.volume()
+    print(f'hollowed: body+cap {vol_before/1000:.0f} cm3 -> {vol_after/1000:.0f} cm3; parts body {len(front_g.decompose())}, cap {len(cap_g.decompose())}')
 
 # ---------------- outputs ----------------
 import os; os.makedirs(outdir, exist_ok=True)
