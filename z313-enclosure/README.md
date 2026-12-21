@@ -1,50 +1,51 @@
-# "Shard" Z313 satellite shroud (v2)
+# Z313 satellite enclosure (from your Tripo model)
 
-Faceted, low-poly 3D-printable enclosure for one Logitech Z313 satellite speaker. Print two.
-It has a fine hex grille, a thick angled frame, a groove that wraps around the body behind the frame,
-a diagonal groove on each side, and a splayed four-leg stand that leans the speaker back 10°.
+This is your Tripo speaker design, kept as is on the outside, hollowed out to hold one
+Logitech Z313 satellite speaker. Print one set per speaker (two sets in total).
 
-Files:
-- `z313_enclosure.scad`: parametric source (OpenSCAD 2021+)
-- `shell.stl`: main body
-- `panel.stl`: removable back panel
-- `stand.stl`: stand
-- `preview_*.png`: renders
+| File | What it is | Print orientation (as exported) |
+|------|-----------|----------------------------------|
+| `body.stl` | Front and main shell, with the real see-through honeycomb grille | Upright, standing on its flat underside |
+| `back_cap.stl` | Removable back. It slides straight off backwards, held by magnets | Joint face down |
+| `legs.stl` | The four feet, as one piece | Upside down, on the flat cut face |
 
-## 1. Measure first
-Defaults use Logitech's published satellite size: 146.2 H x 89.4 W x 81 D mm.
-Some sellers swap width and depth, so measure your own speaker at its widest points.
-- `spk_corner` is how much of each front-view corner can be cut away.
-  Leave it at 8 unless your speaker has sharp corners; then lower it.
-- After changing sizes, render `part = "check"`.
-  An empty result means the speaker space sits fully inside the shell.
+## What changed from the Tripo model
+- **Scale:** ×2.48 of the Tripo export. The assembled speaker is about **156 W × 158 D × 236 H mm**.
+- **Grille:** the honeycomb dimples are replaced by real through-holes, in the same octagon outline
+  (4.4 mm cells, 1.2 mm ribs, 3 mm thick). The speaker sits 12 mm behind it.
+- **Cavity:** shaped like the Z313 satellite: 146.2 × 89.4 × 81 mm, narrowing to about 72 mm at the top.
+  It has 2 mm clearance all round and 12 mm behind for the cable. It leans back 10.7° like the grille.
+  Walls are at least 3 mm.
+- **Back cap:** splits off 30 mm behind the speaker's front half. The cable exits through a slot
+  at the bottom of the cap's back wall.
+- **Legs:** cut off just above the feet and screwed on from underneath.
 
-## 2. Print 
-| Part  | Orientation (as exported)       | Notes |
-|-------|---------------------------------|-------|
-| shell | standing on its flat back face   | Use tree supports "from build plate only" under the hex grille only; they reach it through the open back. About 150 x 189 x 104 mm. |
-| panel | flat, outside face up            | No supports. |
-| stand | upside down on its flat top pad  | No supports: the arches open upward. |
+The case was checked against a model of the speaker: no wall touches it, even with the speaker
+grown by 1.5 mm, and the cap slides 40 mm straight off without hitting anything.
 
-Use PETG or ASA if the speakers sit near a hot PC or in the sun; PLA is fine otherwise.
-For the look in the reference photo, print the shell in white. Then fill the grooves
-with grey paint pen, or lay 6 mm neon flex in the wrap-around groove.
+## Hardware per speaker
+- 8 × 6 × 3 mm neodymium disc magnets: 4 in the body's joint face, 4 in the cap's.
+  Glue them in with superglue. **Check the polarity before gluing:** stick each pair together first,
+  then glue one magnet of the pair into each half so they attract.
+- 2 × M3 heat-set inserts (outer diameter 4 mm, 5–6 mm long), pressed into the two holes under the body
+- 2 × M3 × 8 mm screws, up through the holes in the legs
 
-## 3. Hardware (per speaker)
-- 6 x M3 heat-set inserts (outer diameter about 4 mm, 5–6 mm long): 4 in the back rim, 2 in the bottom
-- 4 x M3 x 8 mm button-head screws for the back panel
-- 2 x M3 x 12 mm screws, fitted from under the stand into the bottom of the shell
+## Printing
+- **body.stl:** 157 × 148 mm footprint and **221 mm tall**, so your printer needs at least 225 mm of height.
+  Use tree supports. They're needed inside the speaker space (removable through the open back)
+  and under the overhangs on the outside.
+- **back_cap.stl:** 148 × 194 × 66 mm. Supports from the build plate are needed inside, under its back wall.
+- **legs.stl:** 130 × 152 × 15 mm. Supports only if your slicer flags overhangs.
+- White PLA or PETG, 3+ walls, 15 % infill.
 
-## 4. Assemble
-1. Press the inserts into the shell.
-2. Screw the stand to the bottom of the shell.
-3. Slide the speaker in face-first. Put its cable in the slot at the bottom of the back panel.
-4. Fit the panel and screw it on.
+## Assembly
+1. Press the inserts into the underside of the body, and glue in the magnets.
+2. Screw the legs on.
+3. Slide the speaker in from the back, face first. It rests on the sloped floor, leaning back with the grille.
+4. Run the cable out through the slot, then push the cap on.
 
-## Tweakable
-These are all in the Customizer sections at the top of the file:
-- body facets (`rings` table)
-- lean angle and stand height
-- hex size and rib width
-- groove sizes and positions
-- panel fit, lip width and floor thickness
+## Rebuilding
+- `build/build_case.py` rebuilds all three parts from the Tripo mesh and `build/fit_out.npz`
+  (scale and placement).
+- `build/fit_cavity.py` contains the fit search that found the scale.
+- The source mesh is the `speaker-model` release attachment on GitHub. It's too large to keep in the repository.
