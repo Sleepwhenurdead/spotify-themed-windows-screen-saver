@@ -1,35 +1,50 @@
-# "Razorback" Z313 satellite shroud
+# "Shard" Z313 satellite shroud (v2)
 
-Aggressive, angular 3D-printable enclosure for one Logitech Z313 satellite. Print two.
+Faceted, low-poly 3D-printable enclosure for one Logitech Z313 satellite speaker. Print two.
+It has a fine hex grille, a thick angled frame, a groove that wraps around the body behind the frame,
+a diagonal groove on each side, and a splayed four-leg stand that leans the speaker back 10°.
 
-Files: `z313_enclosure.scad` (parametric source), `shell.stl`, `panel.stl`.
+Files:
+- `z313_enclosure.scad`: parametric source (OpenSCAD 2021+)
+- `shell.stl`: main body
+- `panel.stl`: removable back panel
+- `stand.stl`: stand
+- `preview_*.png`: renders
 
 ## 1. Measure first
 Defaults use Logitech's published satellite size: 146.2 H x 89.4 W x 81 D mm.
 Some sellers swap width and depth, so measure your own speaker at its widest points.
-If needed, change `spk_w / spk_h / spk_d` in the Customizer and re-export.
-The cavity adds 1.5 mm clearance per side, plus 12 mm behind the speaker for the cable.
+- `spk_corner` is how much of each front-view corner can be cut away.
+  Leave it at 8 unless your speaker has sharp corners; then lower it.
+- After changing sizes, render `part = "check"`.
+  An empty result means the speaker space sits fully inside the shell.
 
-## 2. Print
-| Part  | Orientation                          | Notes |
-|-------|--------------------------------------|-------|
-| shell | flat back face on the bed (as exported) | Supports "on build plate only", needed only under the hex grille (reachable through the open back). 3 walls, 15 % gyroid. About 117 x 188 x 114 mm. |
-| panel | flat, outside face up (as exported)  | No supports. Print it in an accent colour (red, or translucent for RGB). |
+## 2. Print (all three parts print without supports, except under the grille)
+| Part  | Orientation (as exported)       | Notes |
+|-------|---------------------------------|-------|
+| shell | standing on its flat back face   | Use tree supports "from build plate only" under the hex grille only; they reach it through the open back. About 152 x 213 x 104 mm. |
+| panel | flat, outside face up            | No supports. |
+| stand | upside down on its flat top pad  | No supports: the arches open upward. |
 
-Use PETG or ASA if the speakers sit in sun or near a hot PC. PLA is fine otherwise.
+Use PETG or ASA if the speakers sit near a hot PC or in the sun; PLA is fine otherwise.
+For the look in the reference photo, print the shell in white. Then fill the grooves
+with grey paint pen, or lay 6 mm neon flex in the wrap-around groove.
 
-## 3. Assemble
-1. Press four M3 heat-set inserts (OD about 4 mm, 5–6 mm long) into the back holes.
-   For self-tapping screws instead, set `use_inserts = false`.
-2. Slide the speaker in face-first. Route its cable down the slot in the panel.
-3. Fit the panel and fasten it with 4 x M3 x 8 button-head screws.
-4. Optional: stick 10 mm rubber bumpers into the four foot pockets.
+## 3. Hardware (per speaker)
+- 6 x M3 heat-set inserts (outer diameter about 4 mm, 5–6 mm long): 4 in the back rim, 2 in the bottom
+- 4 x M3 x 8 mm button-head screws for the back panel
+- 2 x M3 x 12 mm screws, fitted from under the stand into the bottom of the shell
 
-## Optional RGB
-A 6.2 x 3.5 mm channel around the grille takes 6 mm silicone neon flex or EL wire.
-A hole at the top of the channel leads into a groove in the cavity ceiling, so the wire
-runs over the speaker and out the back. Turn this off with `led_channel = false`.
+## 4. Assemble
+1. Press the inserts into the shell.
+2. Screw the stand to the bottom of the shell.
+3. Slide the speaker in face-first. Put its cable in the slot at the bottom of the back panel.
+4. Fit the panel and screw it on.
 
 ## Tweakable
-Hex size and rib width, claw vents, cable slot size, panel fit (`fit`), lip width,
-wall and floor thickness: all of these are in the Customizer sections at the top of the file.
+These are all in the Customizer sections at the top of the file:
+- body facets (`rings` table)
+- lean angle and stand height
+- hex size and rib width
+- groove sizes and positions
+- panel fit, lip width and floor thickness
