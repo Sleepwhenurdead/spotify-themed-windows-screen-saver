@@ -1,6 +1,6 @@
 // =====================================================================
-//  "SHARD" - faceted gaming shroud for Logitech Z313 satellites  (v2)
-//  Low-poly rounded body, fine hex grille, accent grooves,
+//  "SHARD" - rounded gaming shroud for Logitech Z313 satellites  (v3)
+//  Smooth rounded body and grille, fine hex mesh, accent grooves,
 //  leaned-back pose on a separate splayed-leg stand.
 //  Removable screw-on back panel. Fully parametric - MEASURE YOUR SPEAKER.
 //  Units: mm.   OpenSCAD 2021+.
@@ -65,28 +65,33 @@ hw = cw/2;  cz0 = base;  T = cz0 + ch;
 D = front_wall + cd + panel_t;
 k = spk_corner;
 
-// rings: [y, side margin, top margin, bottom margin, top chamfer, bottom chamfer, side bulge]
+// Body = smooth hull of rounded (superellipse) cross-sections.
+// rings: [y, side margin, top margin, bottom margin, roundness n (2 = ellipse, higher = squarer), top taper]
 rings = [
-    [0,         8,  8,  8,  24, 14, 3],
-    [10,       14, 15, 14,  32, 18, 6],
-    [D*0.38,   19, 26, 14,  48, 22, 10],
-    [D*0.72,   17, 23, 14,  44, 20, 8],
-    [D-6,      13, 17, 14,  32, 16, 5],
-    [D,        11, 14, 14,  26, 14, 3]];
+    [0,         7, 10,  8,  4.0, 2],
+    [10,       13, 18, 18,  3.3, 3],
+    [D*0.40,   18, 27, 22,  2.9, 5],
+    [D*0.75,   16, 25, 22,  2.9, 5],
+    [D-6,      13, 21, 22,  3.1, 4],
+    [D,        11, 18, 22,  3.3, 3]];
+body_fn = 96;
+zc = cz0 + ch/2;
 
-function ring_pts(r) = let(
-    X = hw + r[1], Zt = T + r[2], Zb = cz0 - r[3], ct = r[4], cb = r[5], b = r[6],
-    zm = Zb + (Zt - Zb)*0.42,
-    R = [[X-cb, Zb], [X-0.3*cb, Zb+0.3*cb], [X, Zb+cb], [X+b, zm],
-         [X, Zt-ct], [X-0.3*ct, Zt-0.3*ct], [X-ct, Zt]])
-    concat(R, [for (i = [len(R)-1:-1:0]) [-R[i][0], R[i][1]]]);
+// superellipse with separate top/bottom heights and a narrower top half
+function se(A, Bt, Bb, n, taper = 0, N = body_fn) = [for (i = [0:N-1])
+    let(t = 360*i/N, c = cos(t), s = sin(t),
+        ex = sign(c)*pow(abs(c), 2/n), ez = sign(s)*pow(abs(s), 2/n),
+        Ax = s > 0 ? A - taper*ez : A)
+    [Ax*ex, zc + (s >= 0 ? Bt : Bb)*ez]];
+
+function ring_pts(r) = se(hw + r[1], ch/2 + r[2], ch/2 + r[3], r[4], r[5]);
 
 // ---------------- helpers ----------------
 module xz(a, b) translate([0, b, 0]) rotate([90, 0, 0]) linear_extrude(b - a) children();
 module yz(a, b) translate([a, 0, 0]) rotate([90, 0, 90]) linear_extrude(b - a) children();
 
 module body_hull(inset = 0) hull()
-    for (r = rings) xz(r[0] - 0.01, r[0]) offset(delta = -inset) polygon(ring_pts(r));
+    for (r = rings) xz(r[0] - 0.01, r[0]) offset(r = -inset) polygon(ring_pts(r));
 
 module cav_2d(grow = 0) offset(delta = grow) polygon([
     [-hw+k, cz0], [hw-k, cz0], [hw, cz0+k], [hw, T-k], [hw-k, T],
@@ -94,12 +99,11 @@ module cav_2d(grow = 0) offset(delta = grow) polygon([
 
 module cavity() xz(front_wall, D + 1) cav_2d();
 
-// grille opening: cavity outline inset 3, with heavier corners
-module opening() offset(delta = -3) polygon([
-    [-hw+k+4, cz0], [hw-k-4, cz0], [hw, cz0+k+4], [hw, T-k-10], [hw-k-10, T],
-    [-hw+k+10, T], [-hw, T-k-10], [-hw, cz0+k+4]]);
+// grille opening: rounded rectangle (superellipse) inside the cavity outline
+grille_n = 3.4;   // roundness of the grille outline: 2 = oval, 4+ = squarer
+module opening() polygon(se(hw - 4, ch/2 - 4, ch/2 - 4, grille_n));
 
-module back_outline() polygon(ring_pts(rings[len(rings)-1]));
+module back_outline() intersection() { polygon(ring_pts(rings[len(rings)-1])); translate([-500, 0]) square(1000); }
 
 module hex_holes(w, h) {
     R = hex_cell / sqrt(3);  p = hex_cell + hex_rib;  xs = 1.5 * p / sqrt(3);
@@ -108,15 +112,20 @@ module hex_holes(w, h) {
             translate([i*xs, j*p + (i % 2 == 0 ? 0 : p/2)]) circle(r = R, $fn = 6);
 }
 
-module polyline(pts, w) for (i = [0:len(pts)-2])
-    hull() { translate(pts[i]) circle(d = w, $fn = 8); translate(pts[i+1]) circle(d = w, $fn = 8); }
+// smooth curve through control points (quadratic B-spline), drawn as a round-ended band
+function bspline(P, steps = 12) = [for (i = [0:len(P)-3]) for (j = [0:steps-1])
+    let(t = j/steps, a = (P[i] + P[i+1])/2, b = P[i+1], c = (P[i+1] + P[i+2])/2)
+    (1-t)*(1-t)*a + 2*(1-t)*t*b + t*t*c];
+module polyline(pts, w) let(q = concat([pts[0]], bspline(pts), [pts[len(pts)-1]]))
+    for (i = [0:len(q)-2])
+        hull() { translate(q[i]) circle(d = w, $fn = 16); translate(q[i+1]) circle(d = w, $fn = 16); }
 
 // screws through the back panel (x, z): above and below the cavity
 sx = hw - 22;
-screws = [[-sx, cz0 - 6], [sx, cz0 - 6], [-sx, T + 6], [sx, T + 6]];
+screws = [[-sx, cz0 - 6], [sx, cz0 - 6], [-16, T + 5.5], [16, T + 5.5]];
 
 // stand mounting points on the body's flat bottom (x, y)
-pad_y0 = 20;  pad_y1 = D - 8;  pad_x = hw - 10;
+pad_y0 = 20;  pad_y1 = D - 8;  pad_x = hw - 16;
 mounts = [[0, pad_y0 + 14], [0, pad_y1 - 14]];
 
 // ---------------- shell ----------------
@@ -131,7 +140,7 @@ module shell() difference() {
     xz(D - panel_t, D + 1) offset(delta = -lip) back_outline();      // panel rebate
     // bevelled grille opening
     hull() {
-        xz(-2, -1.99) offset(delta = bevel + 1) opening();
+        xz(-2, -1.99) offset(r = bevel + 1) opening();
         xz(bevel - 1, front_wall + 0.01) opening();
     }
     // cable notch through the bottom rim
@@ -157,13 +166,13 @@ module shell() difference() {
     if (side_swoosh) intersection() {
         skin(swoosh_depth);
         for (m = [0, 1]) mirror([m, 0, 0]) yz(hw + 2, 500) polyline([
-            [ring_y + groove_w + 6, T + 40], [D*0.58, T - 45],
-            [D*0.58, cz0 + 40], [D*0.42, cz0 + 8], [D*0.42, -5]], swoosh_w);
+            [ring_y + groove_w + 8, T - 2], [D*0.58, T - 45],
+            [D*0.58, cz0 + 45], [D*0.45, cz0 + 12]], swoosh_w);
     }
 }
 
 module grille_mesh() if (grille) xz(front_wall - grille_t, front_wall + 0.02) difference() {
-    offset(delta = 1.5) opening();   // overlaps the frame so it fuses
+    offset(r = 1.5) opening();   // overlaps the frame so it fuses
 
     translate([0, (cz0 + T)/2]) hex_holes(cw, ch);
 }
@@ -196,16 +205,19 @@ L = (pad_y1 - pad_y0)/2;                // half pad length
 foot_x = pad_x + 12;  foot_y = L + 14;
 under = stand_h - 6 - L*sin(tilt);     // lowest underside of the pad (world z)
 
+module rrect(x, y0, y1, r) translate([0, (y0 + y1)/2])
+    offset(r = r) square([2*x - 2*r, y1 - y0 - 2*r], center = true);
+
 module stand() difference() {
     hull() {
-        on_stand() translate([-pad_x, pad_y0, -6]) cube([2*pad_x, pad_y1 - pad_y0, 6]);
-        translate([-foot_x, -foot_y, 0]) cube([2*foot_x, 2*foot_y, 0.01]);
-        translate([-foot_x + 6, -foot_y + 6, 8]) cube([2*foot_x - 12, 2*foot_y - 12, 0.01]);
+        on_stand() translate([0, 0, -6]) linear_extrude(6) rrect(pad_x, pad_y0, pad_y1, 14);
+        linear_extrude(0.01) rrect(foot_x, -foot_y, foot_y, 18);
+        translate([0, 0, 7]) linear_extrude(0.01) rrect(foot_x - 3, -foot_y + 3, foot_y - 3, 16);
     }
-    // front-to-back pointed arch -> left/right legs
-    xz(-200, 200) polygon([[-(foot_x - 16), -1], [foot_x - 16, -1], [3, under - 3], [-3, under - 3]]);
-    // side-to-side pointed arch -> front/back legs
-    yz(-200, 200) polygon([[-(foot_y - 14), -1], [foot_y - 14, -1], [6, under - 3], [-6, under - 3]]);
+    // rounded arch front-to-back -> left/right legs
+    xz(-200, 200) scale([foot_x - 16, under - 3]) circle(r = 1, $fn = 72);
+    // rounded arch side-to-side -> front/back legs
+    yz(-200, 200) scale([foot_y - 15, under - 3]) circle(r = 1, $fn = 72);
     // screw holes into the body's inserts
     if (stand_screws) on_stand() for (m = mounts) translate([m[0], m[1], 0]) {
         translate([0, 0, -9]) cylinder(d = screw_clear_d, h = 10);
@@ -234,4 +246,13 @@ if (part == "assembly") {
 } else if (part == "check") {
     // should be EMPTY: any output means the cavity pokes through the body
     difference() { xz(front_wall, D - panel_t) cav_2d(1.5); body_hull(); }
+} else if (part == "check_panel") {
+    // should be EMPTY: screw heads must sit fully on the panel
+    difference() {
+        for (s = screws) translate(s) circle(d = head_d + 1);
+        offset(delta = -lip - fit) intersection() { back_outline(); translate([-500, 0]) square(1000); }
+    }
+} else if (part == "check_pad") {
+    // should be EMPTY: stand pad must sit on the body's flat bottom
+    difference() { linear_extrude(0.3) rrect(pad_x, pad_y0, pad_y1, 14); body_hull(); }
 }
