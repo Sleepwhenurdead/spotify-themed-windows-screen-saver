@@ -1,0 +1,28 @@
+name: Build Animated Now Playing
+on:
+  push:
+    branches: [animated-spotify-connect-eq]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-screensaver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test simulated animation
+        run: gcc -std=c99 -O2 tests/test_animation.c -lm -o /tmp/test_animation && /tmp/test_animation
+      - name: Install Windows cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Build screensaver
+        run: sh build.sh
+      - name: Package
+        run: |
+          mkdir -p package
+          cp NowPlaying.scr INSTALL.txt package/
+          file package/NowPlaying.scr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NowPlaying-Animated
+          path: package/
+          if-no-files-found: error

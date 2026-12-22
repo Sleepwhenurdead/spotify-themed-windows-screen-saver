@@ -63,6 +63,29 @@ static void np_add(NP *a, int x, int y, uint32_t c) {
     a->trail[y * a->w + x] = (r << 16) | (g << 8) | b;
 }
 
+/* Simulated visualizer for Spotify Connect or other playback not routed through
+ * this PC. Local audio takes priority; these are deliberately not measured beats.
+ * Wall-clock time keeps animation lively even when drawing on a slower PC. */
+static void np_animated_bands(const NP *a, float time, int playing, float *out) {
+    const float tau = 6.2831853f;
+    float kick = powf(0.5f + 0.5f * cosf(tau * time * 1.95f), 5.0f);
+    float snare = powf(0.5f + 0.5f * cosf(tau * time * 1.95f + 3.14159f), 6.0f);
+    float hats = powf(0.5f + 0.5f * sinf(tau * time * 3.90f), 4.0f);
+    float activity = playing ? 1.0f : 0.55f;
+    for (int i = 0; i < NP_BARS; i++) {
+        float u = (float)i / (NP_BARS - 1);
+        float sweep = 0.5f + 0.5f * sinf(time * 4.8f - u * 13.0f);
+        float flutter = 0.5f + 0.5f * sinf(time * a->freq[i] * 2.15f + a->phase[i]);
+        float ripple = 0.5f + 0.5f * cosf(time * (7.0f + u * 12.0f) - u * 29.0f);
+        float shape = 1.0f - u * 0.35f;
+        float beat = kick * 0.65f * expf(-u * 5.0f)
+                   + snare * 0.40f * expf(-powf((u - 0.48f) * 4.0f, 2.0f))
+                   + hats * 0.34f * u;
+        float target = activity * (shape * (0.04f + 0.20f * sweep + 0.29f * flutter * ripple) + beat);
+        out[i] = fminf(0.98f, fmaxf(0.035f, target));
+    }
+}
+
 /* peak:  current output loudness 0..1, or a negative number if unknown
  * bands: NP_BARS spectrum levels 0..1 (bass first), or NULL to fake them from peak */
 static void np_step(NP *a, float peak, const float *bands) {
@@ -91,11 +114,11 @@ static void np_step(NP *a, float peak, const float *bands) {
         if (target < wave) target = wave;
         if (target < 0.03f) target = 0.03f;
         float c = a->bar[i];
-        c += (target - c) * (target > c ? 0.75f : 0.16f);       /* snap up, fall smoothly */
+        c += (target - c) * (target > c ? 0.85f : 0.27f);       /* snap up, fall smoothly */
         a->bar[i] = c;
         /* peak marker: jumps up with the bar, then falls with gravity */
         if (c >= a->cap[i]) { a->cap[i] = c; a->capV[i] = 0; }
-        else { a->capV[i] += 0.0009f; a->cap[i] -= a->capV[i]; if (a->cap[i] < c) a->cap[i] = c; }
+        else { a->capV[i] += 0.0020f; a->cap[i] -= a->capV[i]; if (a->cap[i] < c) a->cap[i] = c; }
     }
     /* bass / mid / treble for the emblem */
     for (int k = 0; k < 3; k++) {

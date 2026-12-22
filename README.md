@@ -8,7 +8,7 @@ It shows what the Spotify desktop app is playing, with a live equalizer.
 ## Features
 
 - **Now playing**: song, artist and album cover. The cover and an artist photo take turns every 10 seconds.
-- **Live equalizer**: 40 bars from bass to treble, built from what your speakers are actually playing, with falling peak markers and a reflection.
+- **Animated equalizer**: 40 bars with faster movement, prominent simulated bass pulses, sweeps and falling peaks. It uses actual audio when the PC plays the music. With Spotify Connect or no local audio, the bars animate procedurally instead.
 - **Progress and up next** (optional): a progress bar and the next songs in your queue, using the Spotify Web API.
 - **Clock**: time and date when nothing is playing, with a glowing emblem that pulses to the music.
 - Flowing green particle background.
@@ -57,7 +57,7 @@ You need [MinGW-w64](https://www.mingw-w64.org/). No other dependencies.
 ## Troubleshooting
 
 Each run writes `%TEMP%\NowPlaying.log`. It shows whether audio capture, Spotify detection,
-album art and the Spotify API connection worked.
+album art and the Spotify API connection worked. It also reports which equalizer mode is active: live local audio or simulated animation. Spotify Connect streaming directly to another device uses the animated mode because this PC does not receive the audio signal.
 
 ## Notes
 

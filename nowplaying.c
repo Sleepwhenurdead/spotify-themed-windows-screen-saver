@@ -5,7 +5,7 @@
  *
  * - Song and artist come from the Spotify desktop app's window title.
  * - Album art is looked up with Apple's public iTunes Search API.
- * - The equalizer follows the loudness of the default speakers.
+ * - The equalizer uses local audio or a lively simulated visualizer for remote playback.
  * - A clock shows when nothing is playing.
  * - Diagnostics are written to %TEMP%\NowPlaying.log.
  */
@@ -780,7 +780,32 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == 2) { update_song(); return 0; }
-        np_step(&g, meter_peak(), spectrum());
+        {
+            static DWORD lastMeasured;
+            static BOOL seenMeasured;
+            static int lastMode = -1;
+            float demo[NP_BARS];
+            float peak = meter_peak();
+            const float *bands = spectrum();
+            DWORD now = GetTickCount();
+            if (bands) {
+                for (int i = 0; i < NP_BARS; i++) {
+                    if (bands[i] > 0.035f) { lastMeasured = now; seenMeasured = TRUE; break; }
+                }
+            }
+            BOOL measured = bands && seenMeasured && now - lastMeasured < 650;
+            if (!measured) {
+                /* Spotify Connect has no local PCM. Keep the animated EQ working anyway. */
+                np_animated_bands(&g, (float)(now - g_startTick) * 0.001f,
+                                  g_song[0] || g_preview, demo);
+                bands = demo;
+            }
+            if (lastMode != measured) {
+                logf_(measured ? "equalizer: live local audio" : "equalizer: animated visualizer (no local spectrum)");
+                lastMode = measured;
+            }
+            np_step(&g, peak, bands);
+        }
         render();
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
