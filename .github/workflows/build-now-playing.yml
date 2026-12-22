@@ -1,0 +1,36 @@
+name: Build Now Playing
+on:
+  push:
+    branches: [main, audio-reactive-equalizer]
+    paths:
+      - 'nowplaying.c'
+      - 'np_core.h'
+      - 'spotify.h'
+      - 'build.sh'
+      - 'INSTALL.txt'
+      - 'tests/**'
+      - '.github/workflows/build-now-playing.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-screensaver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test audio spectrum
+        run: python3 tests/test_audio.py
+      - name: Install Windows cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Build screensaver
+        run: sh build.sh
+      - name: Package
+        run: |
+          mkdir -p package
+          cp NowPlaying.scr INSTALL.txt package/
+          file package/NowPlaying.scr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NowPlaying-AudioReactive
+          path: package/
+          if-no-files-found: error
