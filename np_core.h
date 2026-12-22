@@ -64,7 +64,7 @@ static void np_add(NP *a, int x, int y, uint32_t c) {
 }
 
 /* peak:  current output loudness 0..1, or a negative number if unknown
- * bands: NP_BARS spectrum levels 0..1 (bass first), or NULL to fake them from peak */
+ * bands: NP_BARS measured spectrum levels 0..1 (bass first), or NULL if unavailable */
 static void np_step(NP *a, float peak, const float *bands) {
     float t = a->t;
     if (peak < 0) peak = 0;
@@ -75,23 +75,12 @@ static void np_step(NP *a, float peak, const float *bands) {
     }
     a->energy += (lvl - a->energy) * (lvl > a->energy ? 0.3f : 0.05f);
     float e = a->energy;
-    float quiet = 1.0f - e * 5.0f; if (quiet < 0) quiet = 0;   /* 1 when silent */
-
     for (int i = 0; i < NP_BARS; i++) {
-        float u = (float)i / (NP_BARS - 1);
-        /* a gentle rolling wave shows while it's quiet, so the bars never disappear */
-        float wave = (0.06f + 0.06f * (0.5f + 0.5f * sinf(t * 1.6f - u * 9.0f))) * quiet;
-        float target;
-        if (bands) target = bands[i];
-        else {
-            float shape = 1.0f - 0.45f * u;
-            float wob = 0.35f + 0.65f * fabsf(sinf(t * a->freq[i] + a->phase[i]) * cosf(t * a->freq[(i + 7) % NP_BARS] * 0.37f));
-            target = lvl * shape * wob * 0.85f;
-        }
-        if (target < wave) target = wave;
-        if (target < 0.03f) target = 0.03f;
+        /* Never invent frequency data: when capture is silent/unavailable, decay to zero. */
+        float target = bands ? bands[i] : 0.0f;
         float c = a->bar[i];
         c += (target - c) * (target > c ? 0.75f : 0.16f);       /* snap up, fall smoothly */
+        if (target == 0.0f && c < 0.001f) c = 0.0f;
         a->bar[i] = c;
         /* peak marker: jumps up with the bar, then falls with gravity */
         if (c >= a->cap[i]) { a->cap[i] = c; a->capV[i] = 0; }

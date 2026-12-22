@@ -5,7 +5,7 @@
  *
  * - Song and artist come from the Spotify desktop app's window title.
  * - Album art is looked up with Apple's public iTunes Search API.
- * - The equalizer follows the loudness of the default speakers.
+ * - The equalizer follows the real spectrum of the default Windows playback device.
  * - A clock shows when nothing is playing.
  * - Diagnostics are written to %TEMP%\NowPlaying.log.
  */
@@ -115,63 +115,139 @@ static float meter_peak(void) {
 }
 
 /* ---------- real spectrum: capture what the speakers play ---------- */
-#define FFT_N 2048
+#define FFT_N 4096
 static IAudioClient *g_ac; static IAudioCaptureClient *g_cc;
-static int g_chans, g_isFloat, g_sampleBits; static float g_rate;
+static int g_chans, g_isFloat, g_sampleBits, g_frameBytes; static float g_rate;
 static float g_ring[FFT_N]; static int g_ringPos;
-static float g_bands[NP_BARS]; static float g_agc = 0.7f;
-static DWORD g_lastAudio;
+static float g_bands[NP_BARS]; static float g_agc = 0.35f;
+static DWORD g_lastAudio, g_audioCheckTick;
+static BOOL g_haveAudio, g_newAudio;
+static LPWSTR g_audioDeviceId;
+
+static void capture_close(void) {
+    if (g_ac) IAudioClient_Stop(g_ac);
+    if (g_cc) { IAudioCaptureClient_Release(g_cc); g_cc = NULL; }
+    if (g_ac) { IAudioClient_Release(g_ac); g_ac = NULL; }
+    if (g_audioDeviceId) { CoTaskMemFree(g_audioDeviceId); g_audioDeviceId = NULL; }
+    if (g_meter) { g_meter->lpVtbl->Release(g_meter); g_meter = NULL; }
+    memset(g_ring, 0, sizeof(g_ring)); memset(g_bands, 0, sizeof(g_bands));
+    g_ringPos = 0; g_haveAudio = g_newAudio = FALSE; g_agc = 0.35f;
+}
+
+static HRESULT default_output(IMMDevice **dev) {
+    IMMDeviceEnumerator *en = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
+                                  &IID_IMMDeviceEnumerator, (void **)&en);
+    if (SUCCEEDED(hr)) hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eMultimedia, dev);
+    if (en) IMMDeviceEnumerator_Release(en);
+    return hr;
+}
 
 static void capture_open(void) {
-    IMMDeviceEnumerator *en = NULL; IMMDevice *dev = NULL; WAVEFORMATEX *wf = NULL;
-    HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&en);
-    if (SUCCEEDED(hr)) hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eMultimedia, &dev);
+    IMMDevice *dev = NULL; WAVEFORMATEX *wf = NULL;
+    g_audioCheckTick = GetTickCount();
+    HRESULT hr = default_output(&dev);
+    if (SUCCEEDED(hr)) hr = IMMDevice_GetId(dev, &g_audioDeviceId);
     if (SUCCEEDED(hr)) hr = IMMDevice_Activate(dev, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&g_ac);
     if (SUCCEEDED(hr)) hr = IAudioClient_GetMixFormat(g_ac, &wf);
     if (SUCCEEDED(hr)) {
-        g_chans = wf->nChannels; g_rate = (float)wf->nSamplesPerSec; g_sampleBits = wf->wBitsPerSample;
+        g_chans = wf->nChannels; g_rate = (float)wf->nSamplesPerSec;
+        g_sampleBits = wf->wBitsPerSample; g_frameBytes = wf->nBlockAlign;
+        BOOL ext = wf->wFormatTag == WAVE_FORMAT_EXTENSIBLE && wf->cbSize >= 22;
         g_isFloat = wf->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
-            (wf->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-             IsEqualGUID(&((WAVEFORMATEXTENSIBLE *)wf)->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT));
-        hr = IAudioClient_Initialize(g_ac, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                                     2000000 /* 200 ms */, 0, wf, NULL);
+            (ext && IsEqualGUID(&((WAVEFORMATEXTENSIBLE *)wf)->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT));
+        BOOL pcm = wf->wFormatTag == WAVE_FORMAT_PCM ||
+            (ext && IsEqualGUID(&((WAVEFORMATEXTENSIBLE *)wf)->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM));
+        BOOL supported = g_isFloat ? (g_sampleBits == 32 || g_sampleBits == 64) :
+            (pcm && (g_sampleBits == 8 || g_sampleBits == 16 || g_sampleBits == 24 || g_sampleBits == 32));
+        if (!supported || !g_chans || g_rate < 1000 ||
+            g_frameBytes < g_chans * (g_sampleBits / 8)) {
+            logf_("audio: unsupported mix format (tag %u, %d-bit)", wf->wFormatTag, g_sampleBits);
+            hr = E_NOTIMPL;
+        } else
+            hr = IAudioClient_Initialize(g_ac, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                         2000000 /* 200 ms */, 0, wf, NULL);
     }
     if (SUCCEEDED(hr)) hr = IAudioClient_GetService(g_ac, &IID_IAudioCaptureClient, (void **)&g_cc);
     if (SUCCEEDED(hr)) hr = IAudioClient_Start(g_ac);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr)) {
         logf_("audio: capturing speakers for the equalizer (%d Hz, %d channels, %s %d-bit)",
               (int)g_rate, g_chans, g_isFloat ? "float" : "integer", g_sampleBits);
-    else {
-        logf_("audio: capture failed (0x%08lx), equalizer follows volume only", hr);
-        if (g_cc) { IAudioCaptureClient_Release(g_cc); g_cc = NULL; }
-        if (g_ac) { IAudioClient_Release(g_ac); g_ac = NULL; }
+        meter_open();
+    } else {
+        logf_("audio: capture failed (0x%08lx); EQ stays still, retrying in 2 seconds", hr);
+        capture_close();
     }
     if (wf) CoTaskMemFree(wf);
     if (dev) IMMDevice_Release(dev);
-    if (en) IMMDeviceEnumerator_Release(en);
 }
 
-/* read whatever audio arrived since the last frame into the ring buffer */
-static void capture_read(void) {
+/* Reconnect if Windows changes outputs, e.g. after Bluetooth or HDMI connects. */
+static void capture_check(void) {
+    if (GetTickCount() - g_audioCheckTick < 2000) return;
+    g_audioCheckTick = GetTickCount();
+    if (!g_cc) { capture_open(); return; }
+    IMMDevice *dev = NULL; LPWSTR id = NULL;
+    HRESULT hr = default_output(&dev);
+    if (SUCCEEDED(hr)) hr = IMMDevice_GetId(dev, &id);
+    BOOL changed = FAILED(hr) || !id || !g_audioDeviceId || wcscmp(id, g_audioDeviceId) != 0;
+    if (id) CoTaskMemFree(id);
+    if (dev) IMMDevice_Release(dev);
+    if (changed) {
+        logf_("audio: default output changed; reconnecting");
+        capture_close(); capture_open();
+    }
+}
+
+static float read_sample(const BYTE *p) {
+    if (g_isFloat) {
+        float v;
+        if (g_sampleBits == 32) memcpy(&v, p, sizeof(v));
+        else { double d; memcpy(&d, p, sizeof(d)); v = (float)d; }
+        if (!isfinite(v)) return 0;
+        return fmaxf(-1.0f, fminf(1.0f, v));
+    }
+    if (g_sampleBits == 8) return ((int)p[0] - 128) / 128.0f;
+    if (g_sampleBits == 16) { int16_t s; memcpy(&s, p, sizeof(s)); return s / 32768.0f; }
+    if (g_sampleBits == 24) {
+        int32_t s = (int32_t)p[0] | ((int32_t)p[1] << 8) | ((int32_t)p[2] << 16);
+        if (s & 0x800000) s -= 0x1000000;
+        return s / 8388608.0f;
+    }
+    int32_t s; memcpy(&s, p, sizeof(s)); return s / 2147483648.0f;
+}
+
+/* Read whatever audio arrived since the last frame into the ring buffer. */
+static HRESULT capture_read(void) {
     UINT32 n;
-    while (g_cc && SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(g_cc, &n)) && n) {
+    HRESULT hr = S_OK;
+    while (g_cc && SUCCEEDED(hr = IAudioCaptureClient_GetNextPacketSize(g_cc, &n)) && n) {
         BYTE *data; UINT32 frames; DWORD flags;
-        if (FAILED(IAudioCaptureClient_GetBuffer(g_cc, &data, &frames, &flags, NULL, NULL))) break;
+        hr = IAudioCaptureClient_GetBuffer(g_cc, &data, &frames, &flags, NULL, NULL);
+        if (FAILED(hr)) return hr;
+        if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
+            memset(g_ring, 0, sizeof(g_ring)); g_ringPos = 0;
+        }
         for (UINT32 f = 0; f < frames; f++) {
             float v = 0;
-            if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
-                for (int c = 0; c < g_chans; c++) {
-                    if (g_isFloat && g_sampleBits == 32) v += ((float *)data)[f * g_chans + c];
-                    else if (g_sampleBits == 16) v += ((short *)data)[f * g_chans + c] / 32768.0f;
-                    else if (g_sampleBits == 32) v += ((int *)data)[f * g_chans + c] / 2147483648.0f;
-                }
+            if (data && !(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
+                const BYTE *frame = data + (size_t)f * g_frameBytes;
+                for (int ch = 0; ch < g_chans; ch++)
+                    v += read_sample(frame + ch * (g_sampleBits / 8));
                 v /= g_chans;
             }
             g_ring[g_ringPos] = v; g_ringPos = (g_ringPos + 1) % FFT_N;
         }
-        IAudioCaptureClient_ReleaseBuffer(g_cc, frames);
-        if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) g_lastAudio = GetTickCount();
+        hr = IAudioCaptureClient_ReleaseBuffer(g_cc, frames);
+        if (FAILED(hr)) return hr;
+        if (frames) {
+            g_newAudio = TRUE;
+            if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
+                g_lastAudio = GetTickCount(); g_haveAudio = TRUE;
+            }
+        }
     }
+    return hr;
 }
 
 static void fft(float *re, float *im, int n) {
@@ -199,19 +275,33 @@ static void fft(float *re, float *im, int n) {
 
 /* turn the latest audio into NP_BARS levels, 40 Hz .. 16 kHz on a log scale */
 static const float *spectrum(void) {
-    if (!g_cc) return NULL;
-    capture_read();
-    if (GetTickCount() - g_lastAudio > 300) {       /* nothing playing */
-        for (int i = 0; i < NP_BARS; i++) g_bands[i] = 0;
+    capture_check();
+    if (!g_cc) return g_bands;
+    HRESULT hr = capture_read();
+    if (FAILED(hr)) {
+        logf_("audio: capture interrupted (0x%08lx); retrying", hr);
+        capture_close(); g_audioCheckTick = GetTickCount();
         return g_bands;
     }
-    static float re[FFT_N], im[FFT_N];
+    if (!g_haveAudio || GetTickCount() - g_lastAudio > 200) {
+        memset(g_bands, 0, sizeof(g_bands)); return g_bands;
+    }
+    static DWORD lastFFT;
+    DWORD now = GetTickCount();
+    if (!g_newAudio || now - lastFFT < 30) return g_bands;
+    lastFFT = now; g_newAudio = FALSE;
+    static float re[FFT_N], im[FFT_N], window[FFT_N];
+    static BOOL windowReady;
+    if (!windowReady) {
+        for (int i = 0; i < FFT_N; i++)
+            window[i] = 0.5f - 0.5f * cosf(6.2831853f * i / (FFT_N - 1));
+        windowReady = TRUE;
+    }
     for (int i = 0; i < FFT_N; i++) {
-        float w = 0.5f - 0.5f * cosf(6.2831853f * i / (FFT_N - 1));   /* Hann window */
-        re[i] = g_ring[(g_ringPos + i) % FFT_N] * w; im[i] = 0;
+        re[i] = g_ring[(g_ringPos + i) % FFT_N] * window[i]; im[i] = 0;
     }
     fft(re, im, FFT_N);
-    float lo = 40.0f, hi = 16000.0f, binHz = g_rate / FFT_N, top = 0;
+    float lo = 40.0f, hi = fminf(16000.0f, g_rate * 0.5f), binHz = g_rate / FFT_N, top = 0;
     for (int b = 0; b < NP_BARS; b++) {
         float f0 = lo * powf(hi / lo, (float)b / NP_BARS), f1 = lo * powf(hi / lo, (float)(b + 1) / NP_BARS);
         int k0 = (int)(f0 / binHz), k1 = (int)(f1 / binHz);
@@ -219,20 +309,19 @@ static const float *spectrum(void) {
         if (k1 > FFT_N / 2) k1 = FFT_N / 2;
         float m = 0;
         for (int k = k0; k < k1; k++) { float mag = sqrtf(re[k] * re[k] + im[k] * im[k]); if (mag > m) m = mag; }
-        m *= 1.0f + 6.0f * (float)b / NP_BARS;          /* treble is naturally quieter: lift it */
-        float db = 20.0f * log10f(m / (FFT_N / 4) + 1e-9f);
-        float v = (db + 62.0f) / 62.0f;                 /* -62 dB .. 0 dB -> 0 .. 1 */
-        if (v < 0) v = 0;
+        m *= 1.0f + 2.0f * (float)b / NP_BARS;          /* treble is naturally quieter: lift it */
+        /* Keep transients visible instead of compressing most bands into near-identical heights. */
+        float amplitude = m / (FFT_N / 4);
+        float v = powf(fmaxf(0.0f, amplitude - 0.00015f), 0.55f);
         g_bands[b] = v;
         if (v > top) top = v;
     }
-    /* automatic gain: quiet and loud songs both fill the bars */
-    if (top > g_agc) g_agc += (top - g_agc) * 0.2f; else g_agc += (top - g_agc) * 0.004f;
-    if (g_agc < 0.25f) g_agc = 0.25f;
+    /* Slow gain lets the beat through while accommodating quiet tracks. */
+    if (top > g_agc) g_agc += (top - g_agc) * 0.045f; else g_agc += (top - g_agc) * 0.003f;
+    if (g_agc < 0.12f) g_agc = 0.12f;
     for (int b = 0; b < NP_BARS; b++) {
         float v = g_bands[b] / g_agc;
-        v = (v - 0.35f) / 0.65f;                         /* drop the floor so bars move a lot */
-        g_bands[b] = v < 0 ? 0 : (v > 1 ? 1 : v);
+        g_bands[b] = v <= 0 ? 0 : v / (0.30f + v); /* soft peak ceiling, no hard clipping */
     }
     return g_bands;
 }
@@ -770,7 +859,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetRect(&g_main, ox, oy, ox + GetSystemMetrics(SM_CXSCREEN), oy + GetSystemMetrics(SM_CYSCREEN));
         }
         create_buffer(hwnd, rc.right, rc.bottom);
-        meter_open();
         capture_open();
         if (!g_preview) update_song();
         SetTimer(hwnd, 1, 16, NULL);
@@ -780,7 +868,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == 2) { update_song(); return 0; }
-        np_step(&g, meter_peak(), spectrum());
+        const float *bands = spectrum();
+        np_step(&g, meter_peak(), bands);
         render();
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
@@ -813,8 +902,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_DESTROY:
         KillTimer(hwnd, 1); KillTimer(hwnd, 2);
-        if (g_meter) g_meter->lpVtbl->Release(g_meter);
-        if (g_ac) IAudioClient_Stop(g_ac);
+        capture_close();
         logf_("closed");
         PostQuitMessage(0);
         return 0;

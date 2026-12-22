@@ -11,6 +11,8 @@ WHAT IT SHOWS
   The album cover (from iTunes) and an artist photo (from Deezer) take turns
   every 10 seconds. Both are looked up online, so the PC needs internet.
 - A live equalizer: bass on the left, treble on the right, with falling peak markers.
+  The bars stop when there is no local playback audio. Spotify Connect playback
+  directly on another device cannot be analyzed on this PC.
 - A green emblem that pulses with the music (big when idle, small while playing).
 - The time and date when nothing is playing.
 
