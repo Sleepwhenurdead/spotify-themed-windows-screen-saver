@@ -12,7 +12,8 @@ Logitech Z313 satellite speaker. Print one set per speaker (two sets in total).
 ## What changed from the Tripo model
 - **Scale:** ×2.39 of the Tripo export. The assembled speaker is about **151 W × 152 D × 227 H mm**.
 - **Grille:** the honeycomb dimples are replaced by real through-holes, in the same outline
-  (4.4 mm cells, 1.2 mm ribs, 3 mm thick).
+  (4.4 mm cells, 1.2 mm ribs, 3 mm thick). The plate follows the model's curved grille surface, which curves back
+  toward the sides, and a solid rim joins it to the frame all the way round.
 - **Speaker space:** sized for the Z313 satellite (146.2 × 89.4 × 81 mm, narrowing to about 72 mm at the top),
   with 1.5 mm clearance all round and 10 mm behind for the cable. It leans back 10.7° like the grille.
 - **Hollow shell:** a **¼" (6.35 mm) skin** following your shape, open inside. The speaker stands on a 4 mm floor.

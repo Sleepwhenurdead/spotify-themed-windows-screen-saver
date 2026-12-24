@@ -98,7 +98,40 @@ for i in range(int((umin) // xs) - 1, int(umax // xs) + 2):
         hexes.append(CrossSection.circle(R, 6).translate([cx, cz]))
 holes = CrossSection.batch_boolean(hexes, OpType.Add)
 mesh2d = g_cs.offset(1.5, mf.JoinType.Miter) - holes
-grille = prism_xz(mesh2d, g_n - 0.8, g_n - 0.8 + plate_t)
+# the plate follows the curved grille surface of the model (the dish curves back toward the sides)
+import scipy.ndimage as _nd
+gst = 1.0
+gu = np.arange(umin - 5, umax + 5, gst); gw = np.arange(wmin - 5, wmax + 5, gst)
+NS = np.full((len(gu), len(gw)), np.nan)
+for i, u in enumerate(gu):
+    for j, w in enumerate(gw):
+        h = mainc.ray_cast([u, g_n - 80, w], [u, g_n + 80, w])
+        if h: NS[i, j] = h[0].position[1]
+NS = np.where(np.isnan(NS), np.nanmax(NS), NS)
+NS = _nd.gaussian_filter(_nd.grey_erosion(NS, size=(5, 5)), 1.0)       # ride on the rib tops, not the dimples
+def heightfield_solid(gu, gw, top, thick):
+    nu, nw = top.shape; idx = lambda i, j, k: k * nu * nw + i * nw + j
+    U, W = np.meshgrid(gu, gw, indexing='ij')
+    V = np.r_[np.c_[U.ravel(), top.ravel(), W.ravel()], np.c_[U.ravel(), (top + thick).ravel(), W.ravel()]]
+    F = []
+    for i in range(nu - 1):
+        for j in range(nw - 1):
+            a, b, c, d = idx(i, j, 0), idx(i + 1, j, 0), idx(i + 1, j + 1, 0), idx(i, j + 1, 0)
+            F += [[a, b, c], [a, c, d]]
+            a, b, c, d = idx(i, j, 1), idx(i + 1, j, 1), idx(i + 1, j + 1, 1), idx(i, j + 1, 1)
+            F += [[a, c, b], [a, d, c]]
+    ring = [(i, 0) for i in range(nu)] + [(nu - 1, j) for j in range(1, nw)] + [(i, nw - 1) for i in range(nu - 2, -1, -1)] + [(0, j) for j in range(nw - 2, 0, -1)]
+    for k in range(len(ring)):
+        (i0, j0), (i1, j1) = ring[k], ring[(k + 1) % len(ring)]
+        a, b, c, d = idx(i0, j0, 0), idx(i1, j1, 0), idx(i1, j1, 1), idx(i0, j0, 1)
+        F += [[a, d, c], [a, c, b]]
+    tm = trimesh.Trimesh(V, np.array(F), process=True); trimesh.repair.fix_inversion(tm)
+    return to_man(tm)
+curved = heightfield_solid(gu, gw, NS, plate_t)
+grille = (curved ^ prism_xz(g_cs.offset(1.5, mf.JoinType.Miter), g_n - 80, 40)) - prism_xz(holes, g_n - 80, 40)
+# solid rim joining the plate to the frame all round, inside the original outside shape
+rim = prism_xz(g_cs.offset(2.5, mf.JoinType.Round) - g_cs.offset(-2.0, mf.JoinType.Round), g_n - 80, 0.5) ^ mainc
+grille = grille + rim
 
 shell = (mainc - cavity - tunnel) + grille
 
