@@ -3,9 +3,10 @@
 Keeps the outside and the grille outline of the model. Adds:
   * a cavity shaped like the Z313 satellite (tapered, rounded), leaning back with the grille
   * a real see-through hex grille in the original grille outline
-  * a removable back cap (split plane behind the speaker), held by hidden magnets
-  * bolt-on legs (split at the top of the feet), joined by a hidden plate and 2 x M3
-Usage: python3 build_case.py <model.ply|stl> <fit.npz> <outdir>
+  * a removable back cap (split plane behind the speaker), held by 4 x M3 screws into heat-set inserts
+  * bolt-on legs (split at the top of the feet), 2 x M3 into heat-set inserts
+  * optional hollowing to a 1/4" skin (give the voxel distance-field file as the 4th argument)
+Usage: python3 build_case.py <model.ply|stl> <fit.npz> <outdir> [vox.npz]
 """
 import sys, json, numpy as np, trimesh, manifold3d as mf
 from manifold3d import Manifold, CrossSection, Mesh, OpType
@@ -19,14 +20,16 @@ z_leg_model = float(F['z_leg'])
 
 # ---------------- parameters (real mm) ----------------
 W_bot, W_top, H, Dsp = 89.4, 72.0, 146.2, 81.0      # Z313 satellite (Logitech spec, top width estimated)
-clear, cable = 2.0, 12.0
+clear, cable = [float(v) for v in F['clear_cable']] if 'clear_cable' in F else (2.0, 12.0)
 DEPTH = Dsp + clear + cable
 split_back = 30.0             # cap holds the last 30 mm of the cavity
 plate_t, hex_cell, hex_rib = 3.0, 4.4, 1.2
 mag_d, mag_h = 6.2, 3.2       # 6 x 3 mm disc magnets
 insert_d, insert_len, screw_d, head_d = 4.0, 6.5, 3.4, 6.4
 skin = 6.35                   # outer wall thickness when hollowed (1/4")
-sleeve = 3.0                  # wall kept around the speaker so it stays located
+floor_t = 4.0                 # solid floor under the speaker
+boss_r = 4.5                  # back-cap screw bosses (M3 insert OD 4 inside)
+head_sink = 3.5               # screw head sinks this far into the cap's back
 
 def to_man(t):
     return Manifold(Mesh(vert_properties=np.asarray(t.vertices, np.float32), tri_verts=np.asarray(t.faces, np.uint32)))
@@ -163,8 +166,6 @@ def place_magnets(front, cap, wall_solid):
         front = front - cyl; cap = cap - cyl
     return front, cap, mag
 
-if not voxf:
-    front, cap, mag = place_magnets(front, cap, shell - cavity)
 
 # cable slot through the bottom of the cap at the joint
 slot = Manifold.cube([8, 60, 9]).translate([-4, DEPTH - 5, -0.01])
@@ -196,7 +197,7 @@ for q in spots:
     legs = legs - Manifold.cylinder(z_leg + 2, screw_d / 2, screw_d / 2, 24).translate([q[0], q[1], -1])
     legs = legs - Manifold.cylinder(z_leg - 3.0 + 1, head_d / 2, head_d / 2, 24).translate([q[0], q[1], -1])
 
-# ---------------- hollow out: 1/4" skin + thin sleeve around the speaker ----------------
+# ---------------- hollow out: 1/4" skin, open inside ----------------
 vol_before = front_g.volume() + cap_g.volume()
 if voxf:
     from skimage.measure import marching_cubes
@@ -206,43 +207,71 @@ if voxf:
     tin = trimesh.Trimesh(verts, faces, process=True); trimesh.repair.fix_inversion(tin)
     void = to_man(tin)
     void = void.trim_by_plane([0, 0, 1], z_leg + skin)                      # keep a 1/4" bottom
-    keep = [xf(prism_xz(poly_cs(prof).offset(sleeve, mf.JoinType.Round), -sleeve, DEPTH + sleeve), T_c2g),
-            xf(prism_xz(g_cs.offset(sleeve, mf.JoinType.Round), g_n - 60.0, 1.0), T_c2g),
-            xf(Manifold.cube([8 + 2 * sleeve, 60, 9 + 2 * sleeve]).translate([-4 - sleeve, DEPTH - 5, -sleeve]), T_c2g)]
+    keep = [xf(prism_xz(g_cs.offset(3.0, mf.JoinType.Round), g_n - 60.0, 1.0), T_c2g),          # wall round the grille
+            xf(Manifold.cube([big, big, floor_t], True).translate([0, 0, -floor_t / 2]), T_c2g),     # floor under the speaker
+            xf(Manifold.cube([8 + 6, 60, 9 + 6]).translate([-7, DEPTH - 5, -3]), T_c2g)]          # round the cable slot
     for q in spots:                                                         # and round the leg inserts
         keep.append(Manifold.cylinder(insert_len + 6, insert_d / 2 + 3.5, insert_d / 2 + 3.5, 32).translate([q[0], q[1], z_leg - 1]))
     void = void - Manifold.batch_boolean(keep, OpType.Add)
     front_g = front_g - void; cap_g = cap_g - void
     front = xf(front_g, T_g2c); cap = xf(cap_g, T_g2c)
-    front, cap, mag = place_magnets(front, cap, front)                     # magnets in the hollowed joint ring
-    # two more magnets high up, on small pads fused to the inside of the 1/4" skin
-    solid_c = shell - cavity
-    sec0 = solid_c.transform(Ry).slice(y_split - 0.5)
-    wm0, gx0, gy0 = cs_mask(sec0)
-    d0 = nd.distance_transform_edt(wm0) * (gx0[1] - gx0[0])
-    X0, Y0 = np.meshgrid(gx0, gy0, indexing='ij'); W0 = -Y0
-    band = (np.abs(d0 - (mag_d / 2 + 1.6)) < 0.5) & (X0 > 12) & (W0 > H * 0.75)
-    if band.any():
-        cand = np.argwhere(band); best = None
-        for i, j in cand:
-            im = int(round((-gx0[i] - gx0[0]) / (gx0[1] - gx0[0])))
-            if 0 <= im < len(gx0) and abs(d0[im, j] - (mag_d / 2 + 1.6)) < 0.8:
-                sc = W0[i, j] + 0.3 * gx0[i]
-                if best is None or sc > best[0]: best = (sc, gx0[i], gy0[j])
-        if best:
-            for u in (best[1], -best[1]):
-                w = -best[2]
-                pad = Manifold.cylinder(20, mag_d / 2 + 2.5, mag_d / 2 + 2.5, 32).transform(
-                    np.array([[1, 0, 0, u], [0, 0, 1, y_split - 10], [0, 1, 0, w]], np.float64)) ^ solid_c
-                front = front + (pad - back_half); cap = cap + (pad ^ back_half)
-                cyl = Manifold.cylinder(2 * mag_h, mag_d / 2, mag_d / 2, 32).transform(
-                    np.array([[1, 0, 0, u], [0, 0, 1, y_split - mag_h], [0, 1, 0, w]], np.float64))
-                front = front - cyl; cap = cap - cyl
-                mag.append(np.array([u, best[2]]))
-            print('pad magnets (u, w):', [(round(float(best[1]), 1), round(float(-best[2]), 1))])
     front_g = xf(front, T_c2g); cap_g = xf(cap, T_c2g)
     vol_after = front_g.volume() + cap_g.volume()
     print(f'hollowed: body+cap {vol_before/1000:.0f} cm3 -> {vol_after/1000:.0f} cm3; parts body {len(front_g.decompose())}, cap {len(cap_g.decompose())}')
+
+# ---------------- back cap screws: 4 x M3 along the slide direction ----------------
+solid_c = shell - cavity - slot
+ang = np.linspace(0, 2 * np.pi, 10, endpoint=False)
+def bore_ok(u, w):
+    """line along +n at (u, w) stays in solid wall with room for an insert, from 12 mm in front of the joint to the cap's back"""
+    hits = solid_c.ray_cast([u, y_split - 12, w], [u, y_split + 300, w]) if hasattr(solid_c, 'ray_cast') else []
+    n_back = None
+    ring = np.c_[u + 3.8 * np.cos(ang), np.zeros_like(ang), w + 3.8 * np.sin(ang)]
+    for n in np.arange(y_split - 12, y_split + 150, 1.0):
+        P = ring.copy(); P[:, 1] = n
+        inside = np.array(solid_c.winding_number(np.r_[P, [[u, n, w]]])) != 0
+        if not inside.all():
+            if n < y_split + 8 or not inside[-1] and (n - head_sink) < y_split + 8: return None
+            # walk to the back surface on the axis
+            m = n
+            while solid_c.winding_number([[u, m, w]])[0] != 0: m += 0.5
+            return m
+    return None
+from manifold3d import Manifold as _M
+sec = solid_c.slice  # unused helper guard
+bands = [(H * 0.08, H * 0.45, 'low'), (H * 0.6, H + 10, 'high')]
+screws = []
+for w0, w1, nm in bands:
+    best = None
+    for w in np.arange(w1, w0, -2.0) if nm == 'high' else np.arange(w0, w1, 2.0):
+        for u in np.arange(70, 6, -2.0):
+            nb = bore_ok(u, w)
+            if nb is not None and bore_ok(-u, w) is not None:
+                best = (u, w, nb); break
+        if best: break
+    if best: screws.append(best)
+print('cap screws (u, w, back n):', [tuple(np.round(b, 1)) for b in screws])
+screw_info = []
+for u0, w, nb in screws:
+    nbs = {u: (bore_ok(u, w) or nb) for u in (u0, -u0)}
+    # one standard screw length per pair; tip stops 0.5 mm short of the insert bottom
+    room = min(nbs.values()) - head_sink - (y_split - insert_len)
+    L = max([l for l in (10, 12, 16, 20, 25, 30, 35, 40) if l + 0.5 <= room] or [10])
+    seat = y_split - insert_len - 0.5 + L + 0.5
+    for u in (u0, -u0):
+        nb_u = nbs[u]
+        M = lambda y: np.array([[1, 0, 0, u], [0, 0, 1, y], [0, 1, 0, w]], np.float64)
+        boss = Manifold.cylinder(nb_u + 5 - (y_split - 14), boss_r, boss_r, 32).transform(M(y_split - 14)) ^ solid_c
+        front = front + (boss - back_half); cap = cap + (boss ^ back_half)
+        front = front - Manifold.cylinder(insert_len + 0.5, insert_d / 2, insert_d / 2, 24).transform(M(y_split - insert_len - 0.5))
+        cap = cap - Manifold.cylinder(seat - y_split + 1, screw_d / 2, screw_d / 2, 24).transform(M(y_split - 0.5))
+        cap = cap - Manifold.cylinder(200, head_d / 2, head_d / 2, 32).transform(M(seat))
+    screw_info.append(dict(u=round(float(u0), 1), w=round(float(w), 1), screw=f'M3x{L}'))
+print('cap screws:', screw_info)
+front_g = xf(front, T_c2g); cap_g = xf(cap, T_c2g)
+for q in spots:   # re-cut the leg inserts (bosses may have touched nothing, but keep it exact)
+    front_g = front_g - Manifold.cylinder(insert_len, insert_d / 2, insert_d / 2, 24).translate([q[0], q[1], z_leg - 0.01])
+print('parts: body', len(front_g.decompose()), 'cap', len(cap_g.decompose()), f'volume body {front_g.volume()/1000:.0f} cm3, cap {cap_g.volume()/1000:.0f} cm3')
 
 # ---------------- outputs ----------------
 import os; os.makedirs(outdir, exist_ok=True)
@@ -259,7 +288,7 @@ save(front_g, 'body.stl', np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, -z_leg
 #   cap: split face down
 Pc = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, -y_split]], np.float64)
 Pc = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, -y_split]], np.float64)   # z' = y - y_split
-save(cap, 'back_cap.stl', Pc)
+save(xf(cap_g, T_g2c), 'back_cap.stl', Pc)
 #   legs: hidden plate face down (flip)
 Pl = np.array([[1, 0, 0, 0], [0, -1, 0, 0], [0, 0, -1, z_leg]], np.float64)
 save(legs, 'legs.stl', Pl)
