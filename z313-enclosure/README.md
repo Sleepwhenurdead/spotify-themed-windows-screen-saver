@@ -16,8 +16,9 @@ Logitech Z313 satellite speaker. Print one set per speaker (two sets in total).
   toward the sides, and a solid rim joins it to the frame all the way round.
 - **Speaker space:** sized for the Z313 satellite (146.2 × 89.4 × 81 mm, narrowing to about 72 mm at the top),
   with 1.5 mm clearance all round and 10 mm behind for the cable. It leans back 10.7° like the grille.
-- **Hollow shell:** a **¼" (6.35 mm) skin** following your shape, open inside. The speaker stands on a 4 mm floor.
-  Under that floor is a sealed hollow pocket. Plastic for body + cap: about 625 cm³ (body 450, cap 175),
+- **Hollow shell:** a **¼" (6.35 mm) skin** following your shape, open inside. The inside is smoothed:
+  the ridges that the outside grooves would leave inside are filled over, keeping at least 3 mm of wall at the grooves. The speaker stands on a 4 mm floor.
+  Under that floor is a sealed hollow pocket. Plastic for body + cap: about 605 cm³ (body 435, cap 170),
   before your slicer's infill reduces it further.
 - **Back cap:** splits off 30 mm in front of the back of the speaker space. The cable exits through a slot
   at the bottom of the cap's back wall.

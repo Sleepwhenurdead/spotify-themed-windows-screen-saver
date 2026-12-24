@@ -27,6 +27,8 @@ plate_t, hex_cell, hex_rib = 3.0, 4.4, 1.2
 mag_d, mag_h = 6.2, 3.2       # 6 x 3 mm disc magnets
 insert_d, insert_len, screw_d, head_d = 4.0, 6.5, 3.4, 6.4
 skin = 6.35                   # outer wall thickness when hollowed (1/4")
+min_wall = 3.0                # thinnest wall allowed where the inside is smoothed over grooves
+close_r = 16.0                # size of the ridges smoothed away inside
 floor_t = 4.0                 # solid floor under the speaker
 boss_r = 4.5                  # back-cap screw bosses (M3 insert OD 4 inside)
 head_sink = 3.5               # screw head sinks this far into the cap's back
@@ -235,9 +237,23 @@ vol_before = front_g.volume() + cap_g.volume()
 if voxf:
     from skimage.measure import marching_cubes
     V = np.load(voxf); edt = V['edt']; vo = V['origin']; vp = float(V['pitch'])
-    verts, faces, _, _ = marching_cubes(np.pad(edt, 1), level=skin / s)
-    verts = ((verts - 1) * vp + vo) * s
-    tin = trimesh.Trimesh(verts, faces, process=True); trimesh.repair.fix_inversion(tin)
+    import scipy.ndimage as _nd
+    vr = vp * s                                                             # voxel size in real mm
+    void0 = edt * s > skin
+    # fill the lumpy ridges that the outside grooves leave inside: close the void with an 8 mm ball,
+    # but never let the wall get thinner than min_wall
+    r = close_r / vr
+    dil = _nd.distance_transform_edt(~void0) <= r
+    closed = _nd.distance_transform_edt(np.pad(dil, 1))[1:-1, 1:-1, 1:-1] > r
+    vfield = (closed | void0) & (edt * s > min_wall)
+    vfield = _nd.binary_opening(vfield, iterations=2)                       # drop slivers
+    fld = _nd.gaussian_filter(np.pad(vfield.astype(np.float32), 2), 1.2)
+    verts, faces, _, _ = marching_cubes(fld, level=0.5)
+    verts = ((verts - 2) * vp + vo) * s
+    tin = trimesh.Trimesh(verts, faces, process=True)
+    trimesh.smoothing.filter_taubin(tin, iterations=30)
+    tin = max(tin.split(only_watertight=True), key=lambda m: m.volume) if len(tin.split(only_watertight=True)) else tin
+    trimesh.repair.fix_inversion(tin)
     void = to_man(tin)
     void = void.trim_by_plane([0, 0, 1], z_leg + skin)                      # keep a 1/4" bottom
     keep = [xf(prism_xz(g_cs.offset(3.0, mf.JoinType.Round), g_n - 60.0, 1.0), T_c2g),          # wall round the grille
